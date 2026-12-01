@@ -26,7 +26,7 @@ Once installed it opens from its icon and runs with no internet. Internet is nee
 | `web/` | Installable-app files: `manifest.webmanifest`, `sw.js` (offline cache), `icons/` |
 | `tools/make_icons.py` | Draws the icons (run once; PNGs are committed) |
 | `.github/workflows/pages.yml` | Build, unit-test, and publish to GitHub Pages on every push to `main` |
-| `src/sample.js` | Built-in sample rally |
+| `sample/` | The Sample Rally: `rally.json`, `signs/*.png`, and `draw_signs.py` (packed into the page by the build) |
 | `build.py` | Builds `dist/`: `index.html` (the whole app in one file), the manifest, icons, and a version-stamped `sw.js` |
 | `test/core.test.js` | Unit tests: `node test/core.test.js` |
 | `test/e2e/` | Browser tests (Playwright, Python) |

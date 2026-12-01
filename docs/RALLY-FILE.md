@@ -137,6 +137,8 @@ Everything else is a **content problem**. The file loads, the value is left blan
 }
 ```
 
+`sample/` in the repository is a complete example: `rally.json` and its `signs/*.png` zipped, which is how the app's Sample Rally is made.
+
 ## Building a file by hand
 
 1. Write `rally.json` in a text editor, and put any sign images in a folder such as `signs/`.

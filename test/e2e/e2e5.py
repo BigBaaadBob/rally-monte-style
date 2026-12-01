@@ -3,7 +3,7 @@ Run from the repo root after a build:
   Windows:    .venv/Scripts/python build.py && .venv/Scripts/python test/e2e/e2e5.py
   Linux/WSL:  .venv/bin/python build.py && .venv/bin/python test/e2e/e2e5.py
 Exits 1 if any check fails or an unexpected page error is captured."""
-from _common import APP_URL, OUT_DIR, LAYOUTS, launch_browser, check, capture_errors, run
+from _common import APP_URL, OUT_DIR, LAYOUTS, launch_browser, check, capture_errors, run, new_sample
 from playwright.async_api import async_playwright
 
 # Values the checks compare against come from docs/DESIGN.md rules, or are computed in the page with Core.
@@ -15,7 +15,7 @@ async def main():
         ctx = await b.new_context(viewport={'width':390,'height':844}, device_scale_factor=2, has_touch=True, is_mobile=True)
         pg = await ctx.new_page(); capture_errors(pg)
         await pg.goto(APP_URL); await pg.evaluate('localStorage.clear()'); await pg.reload()
-        await pg.click('#btnNewSample'); await pg.click('#tabs button[data-v=run]')
+        await new_sample(pg); await pg.click('#tabs button[data-v=run]')
         for _ in range(3): await pg.click('#btnDone')
         # Completing in order leaves three rows done and the first uncompleted row active.
         st = await pg.evaluate("({done: R().rows.filter(r=>r.done).length, a: Core.activeIndex(R()), shown: +document.querySelector('#runTbl tr.active').dataset.i})")

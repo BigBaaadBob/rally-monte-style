@@ -3,7 +3,7 @@ Run from the repo root after a build:
   Windows:    .venv/Scripts/python build.py && .venv/Scripts/python test/e2e/vehicle.py
   Linux/WSL:  .venv/bin/python build.py && .venv/bin/python test/e2e/vehicle.py
 Exits 1 if any check fails or an unexpected page error is captured."""
-from _common import APP_URL, OUT_DIR, LAYOUTS, launch_browser, check, capture_errors, run
+from _common import APP_URL, OUT_DIR, LAYOUTS, launch_browser, check, capture_errors, run, new_sample
 import io, json, zipfile
 from playwright.async_api import async_playwright
 
@@ -19,7 +19,7 @@ async def main():
         await pg.goto(APP_URL); await pg.evaluate('localStorage.clear()'); await pg.reload()
         await pg.click('#btnNew')
         check(await pg.evaluate("R().vehicle") == '', 'a new rally has an empty Vehicle')
-        await pg.click('#tabs button[data-v=rallies]'); await pg.click('#btnNewSample')
+        await pg.click('#tabs button[data-v=rallies]'); await new_sample(pg)
         check(await pg.evaluate("R().vehicle") == 'Rally Car', 'a rally from the sample has Vehicle "Rally Car" (DESIGN Scope)')
 
         # Placement: card heading, and a full-width Vehicle field below Passengers and Add passenger

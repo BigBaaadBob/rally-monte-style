@@ -4,7 +4,7 @@ Run from the repo root after a build:
   Windows:    .venv/Scripts/python build.py && .venv/Scripts/python test/e2e/validation.py
   Linux/WSL:  .venv/bin/python build.py && .venv/bin/python test/e2e/validation.py
 Exits 1 if any check fails or an unexpected page error is captured."""
-from _common import APP_URL, launch_browser, check, capture_errors, run
+from _common import APP_URL, launch_browser, check, capture_errors, run, new_sample
 from playwright.async_api import async_playwright
 
 MSG_CN = 'Car number must be a whole number from 0 to 999'
@@ -39,7 +39,7 @@ async def main():
         ctx = await b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True)
         pg = await ctx.new_page(); capture_errors(pg, label='validation')
         await pg.goto(APP_URL); await pg.evaluate('localStorage.clear()'); await pg.reload()
-        await pg.click('#btnNewSample')            # opens set-up with the sample rally
+        await new_sample(pg)            # opens set-up with the sample rally
 
         # ---- CN: blank or a whole number 0-999; blank computes as 0 minutes
         for bad in ['1000', '-1', '1.5', 'abc', '7a']:
