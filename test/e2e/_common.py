@@ -36,6 +36,30 @@ def launch_browser(p, **kw):
     return p.chromium.launch(args=args, **kw)
 
 
+# ---- the Sample Rally (DESIGN § Scope, New from sample) ----
+# The bundled sample is a rally file (sample/), so every script gets it through the Load path. Expected values come from DESIGN.
+SAMPLE_ID = 'sample-rally'
+SAMPLE_DETAILS = {'name': 'Sample Rally', 'cn': 7, 'cls': 'C', 'ocf': 1.01, 'vehicle': 'Rally Car', 'rows': 43}
+# The shipped sample as the app's own decoder reads it (checks compare the loaded rally with this, not with the loaded rally itself).
+SAMPLE_DECODED = """RallyFile.decode(Uint8Array.from(atob(SAMPLE_B64), c => c.charCodeAt(0))).then(d => ({
+  kind: d.kind, id: d.rally.id, problems: d.problems.length, n: d.rows.length, signs: d.rows.map(r => r.signs.length), instr: d.rows.map(r => r.instr), images: d.images.size }))"""
+
+
+async def new_sample(page, again='both'):
+    """Tap New from sample and wait until it has loaded. When the sample is already on the device, the same-rally dialog comes
+    up; `again` answers it: 'both' (Keep both), 'replace', or 'cancel'. Loading is asynchronous (it goes through the Load path)."""
+    await page.wait_for_function("!document.getElementById('toast').classList.contains('on')", timeout=15000)   # so the toast below is this load's
+    before = await page.evaluate("R() ? R().id : null")
+    await page.click('#tabs button[data-v=rallies]')
+    await page.click('#btnNewSample')
+    await page.wait_for_function("(b) => document.getElementById('modal').classList.contains('on') || (R() && R().id !== b)", arg=before, timeout=15000)
+    if await page.evaluate("document.getElementById('modal').classList.contains('on')"):
+        await page.click({'both': '#mAlt', 'replace': '#mOk', 'cancel': '#mCancel'}[again])
+    if again != 'cancel':
+        await page.wait_for_function("(() => { const t = document.getElementById('toast'); return t.classList.contains('on') && /Loaded/.test(t.textContent); })()", timeout=15000)
+    await page.wait_for_timeout(250)
+
+
 # ---- checks, error capture, and exit status ----
 # A script calls check() for each pass condition, capture_errors() on every page it opens, and
 # run(main) at the end. run() exits 1 if any check failed or any page error was not allowlisted.

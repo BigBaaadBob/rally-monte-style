@@ -1,6 +1,10 @@
 const assert = require('assert');
 const Core = require('../src/core.js');
-const SAMPLE = require('../src/sample.js');
+const { loadSample } = require('./sample_load.js');
+
+// The Sample Rally is read the way the app reads it: packed by tools/pack_sample.js, decoded by RallyFile.decode.
+(async () => {
+const D = await loadSample(), SAMPLE = { rally: D.rally, rows: D.rows };
 const T = Core.parseTOD;
 const near = (a, b, tol, msg) => assert.ok(a != null && Math.abs(a - b) <= tol, `${msg}: got ${a}, want ${b}±${tol}`);
 
@@ -510,3 +514,4 @@ assert.deepStrictEqual(Core.parseOCR('[{"ri": 7}]').map(r => r.ri), [7], 'a bare
     assert.ok(!html.includes(id), `the built page still contains the removed runtime identifier ${id}`); }
 
 console.log('core tests: all passed');
+})().catch(e => { console.error(e); process.exit(1); });

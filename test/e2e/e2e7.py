@@ -3,7 +3,7 @@ Run from the repo root after a build:
   Windows:    .venv/Scripts/python build.py && .venv/Scripts/python test/e2e/e2e7.py
   Linux/WSL:  .venv/bin/python build.py && .venv/bin/python test/e2e/e2e7.py
 Exits 1 if any check fails or an unexpected page error is captured."""
-from _common import APP_URL, OUT_DIR, launch_browser, check, capture_errors, run
+from _common import APP_URL, OUT_DIR, SAMPLE_ID, SAMPLE_DETAILS, launch_browser, check, capture_errors, run, new_sample
 import json, pathlib
 from playwright.async_api import async_playwright
 PAGE = str(pathlib.Path(__file__).resolve().parent / 'page.png')   # committed fixture image
@@ -26,15 +26,16 @@ async def main():
         await ctx.grant_permissions(['clipboard-read','clipboard-write'])
         pg = await ctx.new_page(); capture_errors(pg, label='live page')
         await pg.goto(APP_URL); await pg.evaluate('localStorage.clear()'); await pg.reload()
-        await pg.click('#btnNewSample')
-        # DESIGN Scope, New from sample: each tap makes a separate rally with the sample's details; set-up opens.
+        await new_sample(pg)
+        # DESIGN Scope, New from sample: the bundled sample loads as Load does; the details are the sample's; Setup opens.
         d = await pg.evaluate("(() => { const r = R(); return {name: r.name, cn: r.cn, cls: r.cls, ocf: r.ocf, veh: r.vehicle, crew: r.crew, ta: r.taEvents.length, done: r.rows.filter(x => x.done).length, n: r.rows.length, id: r.id}; })()")
-        sdet = await pg.evaluate("[SAMPLE.rally.name, SAMPLE.rally.cn, SAMPLE.rally.cls, SAMPLE.rally.ocf, SAMPLE.rally.vehicle, SAMPLE.rows.length]")
-        check([d['name'], d['cn'], d['cls'], d['ocf'], d['veh'], d['n']] == sdet and d['ta'] == 0 and d['done'] == 0, f'New from sample copies the sample details ({d})')
+        check([d['name'], d['cn'], d['cls'], d['ocf'], d['veh'], d['n']] == [SAMPLE_DETAILS[k] for k in ('name', 'cn', 'cls', 'ocf', 'vehicle', 'rows')] and d['ta'] == 0 and d['done'] == 0 and d['id'] == SAMPLE_ID, f'New from sample gives the sample details ({d})')
+        check(d['crew'] == {'driver': 'Jane Driver', 'navigator': 'John Navigator', 'passengers': []}, 'the sample crew is Jane Driver and John Navigator')
         check(await pg.input_value('#fCls') == d['cls'] and await pg.input_value('#fOCF') == f"{d['ocf']:.4f}", 'set-up opens showing the sample Class and OCF with four decimals')
-        await pg.click('#tabs button[data-v=rallies]'); await pg.click('#btnNewSample')
-        ids = await pg.evaluate("Object.keys(store.rallies).filter(k => store.rallies[k].name === SAMPLE.rally.name).length")
-        check(ids == 2 and await pg.evaluate("R().id") != d['id'], 'a second tap makes a second, separate rally')
+        # a second tap finds the sample already loaded (the dialog is covered in rallyfile.py); Keep both makes a separate rally
+        await pg.click('#tabs button[data-v=rallies]'); await new_sample(pg, 'both')
+        ids = await pg.evaluate("Object.keys(store.rallies).filter(k => store.rallies[k].name.startsWith('Sample Rally')).length")
+        check(ids == 2 and await pg.evaluate("R().id") != d['id'], 'Keep both on a second tap makes a second, separate rally')
         await pg.evaluate("R().crew.passengers.push('x')")
         check(await pg.evaluate("store.rallies['%s'].crew.passengers.length" % d['id']) == 0, 'the two rallies do not share crew data')
         # DESIGN Computation: a row with no OM (the finish RI) can be completed like any other.

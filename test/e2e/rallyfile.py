@@ -5,11 +5,15 @@ Run from the repo root after a build:
   Windows:    .venv/Scripts/python build.py && .venv/Scripts/python test/e2e/rallyfile.py
   Linux/WSL:  .venv/bin/python build.py && .venv/bin/python test/e2e/rallyfile.py
 Exits 1 if any check fails or an unexpected page error is captured."""
-from _common import APP_URL, OUT_DIR, ROOT, LAYOUTS, launch_browser, check, capture_errors, run
+from _common import APP_URL, OUT_DIR, ROOT, LAYOUTS, SAMPLE_ID, SAMPLE_DETAILS, SAMPLE_DECODED, launch_browser, check, capture_errors, run, new_sample
 import datetime, io, json, zipfile
 from playwright.async_api import async_playwright
 
 FIXTURE = ROOT / 'test' / 'fixtures' / 'hand-built.rally'
+# What the sample rally holds, for comparing before and after: its rows, and a hash of each sign image's bytes in row order.
+SNAP = """async () => { const fnv = u => { let h = 2166136261; for (const v of u) h = Math.imul(h ^ v, 16777619) >>> 0; return h; }; const r = R(), imgs = [];
+  for (const x of r.rows) for (const id of x.signs) { const b = await pageGet(id); imgs.push([b.type, fnv(new Uint8Array(await b.arrayBuffer()))]); }
+  return { rows: r.rows.map(x => [x.ri, x.om, x.restart, x.czt, x.cp, x.instr, x.info, x.signs.length, x.done]), imgs, name: r.name, id: r.id }; }"""
 
 
 async def main():
@@ -20,8 +24,8 @@ async def main():
         downloads = []
         pg.on('download', lambda d: downloads.append(d))
         await pg.goto(APP_URL); await pg.evaluate("localStorage.clear(); indexedDB.deleteDatabase('rallyMonteStyle.pages')"); await pg.reload()
-        await pg.click('#btnNewSample')
-        sample = await pg.evaluate("({ id: R().id, name: R().name, rows: SAMPLE.rows.length, base: fileBase(R()) })")
+        await new_sample(pg)
+        sample = await pg.evaluate("({ id: R().id, name: R().name, rows: R().rows.length, base: fileBase(R()) })")
         await pg.click('#tabs button[data-v=rallies]')
 
         # ---- Rallies tab (DESIGN § Rallies and navigation) ----
@@ -147,6 +151,64 @@ async def main():
         check(await pg.evaluate("[Object.keys(store.rallies).length, store.cur]") == [len(ids) - 1, cur], 'deleting another rally leaves the open one open')
         await pg.click(f'[data-rdel="{cur}"]'); await pg.click('#mOk')
         check(await pg.evaluate("store.cur") is None and await pg.evaluate("document.getElementById('v-rallies').classList.contains('on')"), 'deleting the open rally closes it and stays on the list')
+
+        # ---- New from sample (#64): the bundled rally file, loaded exactly as Load loads it (DESIGN § Scope, § Storage → Rally files) ----
+        await pg.evaluate("localStorage.clear(); indexedDB.deleteDatabase('rallyMonteStyle.pages')"); await pg.reload()
+        S = await pg.evaluate(SAMPLE_DECODED)
+        check(S['problems'] == 0 and S['kind'] == 'distributed' and S['id'] == SAMPLE_ID and S['n'] == SAMPLE_DETAILS['rows'], f'the shipped sample decodes cleanly: distributed, id {SAMPLE_ID}, {SAMPLE_DETAILS["rows"]} RIs')
+        await new_sample(pg)
+        check(await pg.evaluate("document.getElementById('v-setup').classList.contains('on')"), 'New from sample opens on Setup (kind distributed)')
+        toast = (await pg.inner_text('#toast')).strip()
+        check(toast == 'Loaded “Sample Rally”', f'the Loaded toast shows ({toast!r})')
+        check(not await pg.evaluate("document.getElementById('modal').classList.contains('on')"), 'no notice: the sample has no content problems')
+        snap0 = await pg.evaluate(SNAP)
+        check(snap0['id'] == SAMPLE_ID and len(snap0['rows']) == SAMPLE_DETAILS['rows'] and [r[7] for r in snap0['rows']] == S['signs'], 'the rally has the sample id, its RIs, and as many sign images per RI as the file says')
+        check(len(snap0['imgs']) == sum(S['signs']) > 0 and all(t == 'image/png' for t, _ in snap0['imgs']), f'its {len(snap0["imgs"])} sign images are in the image store, as PNG, as they were shipped')
+        run_state = await pg.evaluate("R().rows.some(x => x.done || x.doneAt || x.ttDone || x.estLock) || R().taEvents.length > 0")
+        check(not run_state, 'a clean run state: nothing complete, no estimate lock, no Time Allowance')
+        info = await pg.evaluate("(() => { const C = Core.compute(R()); return [C.length, new Set(C.map(c => c.leg)).size, R().rows.filter(x => x.cp != null && x.cp !== '').length]; })()")
+        check(info == [43, 5, 15], f'43 RIs, 5 legs, 15 CPs ({info})')
+        await pg.click('#tabs button[data-v=route]')
+        await pg.wait_for_function("document.querySelectorAll('#rtEdit img.sgimg[src]').length > 0")
+        rt = await pg.inner_text('#routeBody')
+        flags = await pg.evaluate("[...document.querySelectorAll('.flags')].flatMap(f => f.innerText.split('\\n').map(x => x.trim()).filter(Boolean))")
+        no_om = await pg.evaluate("R().rows.filter(x => x.om == null).map(x => x.ri)")
+        check(len(no_om) == 1 and flags == [f'RI {no_om[0]}: no OM'], f"the sample's only Route flag is the no-OM flag of its one row with no OM ({flags}, row with no OM: {no_om})")
+        check(await pg.evaluate("document.querySelectorAll('#rtEdit .sgph').length") == 0 and await pg.evaluate("document.querySelectorAll('#rtEdit img.sgimg').length") == sum(S['signs']), 'every tag on Route shows its image inline, and no placeholder')
+        # Save the clean sample now; Load it again at the end
+        await pg.click('#tabs button[data-v=rallies]')
+        n = len(downloads); await pg.click(f'[data-save="{SAMPLE_ID}"]'); await pg.wait_for_timeout(600)
+        saved = OUT_DIR / 'sample-saved.rally'; await downloads[-1].save_as(saved)
+        check(len(downloads) == n + 1 and sum(1 for nm in zipfile.ZipFile(saved).namelist() if nm.startswith('signs/')) == len(snap0['imgs']), 'Save writes the sample with its sign images')
+        # second tap: the same-rally dialog; Replace puts the sample back as shipped
+        await pg.evaluate("() => { const r = R(); r.rows[0].instr = 'edited'; r.rows[1].done = true; r.taEvents = Core.setTA(r, r.rows[2].ri, 60, 1); save(r); }")
+        await pg.click('#btnNewSample'); await pg.wait_for_selector('#modal.on')
+        check(await pg.inner_text('#mTitle') == 'Rally already loaded' and 'Replace' in await pg.inner_text('#mOk') and 'Keep both' in await pg.inner_text('#mAlt'), 'a second tap asks: Rally already loaded, with Replace, Keep both, and Cancel')
+        await pg.click('#mCancel'); await pg.wait_for_timeout(300)
+        check(await pg.evaluate("[Object.keys(store.rallies).length, R().rows[0].instr, R().rows[1].done]") == [1, 'edited', True], 'Cancel changes nothing')
+        await new_sample(pg, 'replace')
+        snap1 = await pg.evaluate(SNAP)
+        check(snap1['rows'] == snap0['rows'] and snap1['imgs'] == snap0['imgs'] and await pg.evaluate("[Object.keys(store.rallies).length, R().id, R().taEvents.length]") == [1, SAMPLE_ID, 0], 'Replace resets the sample to its shipped state (edits, completion, and Time Allowance gone, one rally)')
+        await new_sample(pg, 'both')
+        check(await pg.evaluate("[R().name, Object.keys(store.rallies).length, R().id !== 'sample-rally']") == ['Sample Rally (2)', 2, True], 'Keep both adds "Sample Rally (2)"')
+        snap2 = await pg.evaluate(SNAP)
+        check(snap2['rows'] == snap0['rows'] and snap2['imgs'] == snap0['imgs'], 'the copy has the same rows and sign images')
+        await pg.evaluate("() => { R().rows[0].instr = 'copy edited'; save(R()); }")
+        await new_sample(pg, 'cancel')
+        check(await pg.evaluate("[Object.keys(store.rallies).length, R().name, R().rows[0].instr]") == [2, 'Sample Rally (2)', 'copy edited'], 'Cancel after Keep both changes nothing')
+        # the storage banner: refused with its text, nothing changes
+        await pg.click('#tabs button[data-v=rallies]')
+        await pg.evaluate("lsOK = false")
+        await pg.click('#btnNewSample'); title, body = await dlg()
+        check(title == 'Rally file not loaded' and body.startswith('This browser is not letting the page save on the device.'), f'with storage unavailable, New from sample is refused with the banner text ({body[:60]!r})')
+        await pg.click('#mOk'); await pg.evaluate("lsOK = true")
+        check(await pg.evaluate("Object.keys(store.rallies).length") == 2, 'the refusal changed nothing')
+        # Save, then Load: the saved sample comes back with the same rows and images
+        await load(saved.read_bytes(), 'sample.rally'); title, _ = await dlg()
+        check(title == 'Rally already loaded', 'Loading the saved sample finds it already on the device')
+        await pg.click('#mOk'); await pg.wait_for_function("document.getElementById('v-run').classList.contains('on')")
+        snap3 = await pg.evaluate(SNAP)
+        check(snap3['rows'] == snap0['rows'] and snap3['imgs'] == snap0['imgs'] and snap3['id'] == SAMPLE_ID, 'Save then Load gives the same rows and sign images')
         await b.close()
 
 run(main)

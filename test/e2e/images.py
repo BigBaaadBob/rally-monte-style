@@ -6,7 +6,7 @@ Run from the repo root after a build:
   Windows:    .venv/Scripts/python build.py && .venv/Scripts/python test/e2e/images.py
   Linux/WSL:  .venv/bin/python build.py && .venv/bin/python test/e2e/images.py
 Exits 1 if any check fails or an unexpected page error is captured."""
-from _common import APP_URL, OUT_DIR, LAYOUTS, launch_browser, check, capture_errors, run
+from _common import APP_URL, OUT_DIR, LAYOUTS, launch_browser, check, capture_errors, run, new_sample
 import asyncio, base64, io, json, re, zipfile
 from PIL import Image, ImageChops, ImageStat
 from playwright.async_api import async_playwright
@@ -596,6 +596,38 @@ async def main():
         check(before > 1 and len(left) < before, f'Delete rally frees its images ({before} before, {len(left)} after)')
         in_use = await pg.evaluate("[...new Set(Object.values(store.rallies).flatMap(r => r.rows.flatMap(x => [x.band && x.band.page, ...(x.signs || [])])).filter(Boolean))]")
         check(all(k in in_use for k in left), 'only images other rallies use remain')
+
+        OVER_BARE = """() => { const ims = [...document.querySelectorAll('.ac-instr img')]; ims.forEach(i => { i.style.display = 'none'; });
+          const top = document.querySelector('.runtop').getBoundingClientRect(), lim = Math.min(innerHeight, top.bottom) + 0.5;
+          const over = ['btnDone', 'btnUndo', 'btnTA', 'fSpeedo'].some(id => document.getElementById(id).getBoundingClientRect().bottom > lim);
+          ims.forEach(i => { i.style.display = ''; }); return over; }"""
+        # ---- the Sample Rally's signs show inline on Run (#64): a one-sign row and the two-sign row, found by property ----
+        await new_sample(pg)
+        ONE = "R().rows.findIndex(x => x.signs.length === 1 && (x.instr.match(/\\[sign:/gi) || []).length === 1)"
+        TWO = "R().rows.findIndex(x => x.signs.length === 2 && (x.instr.match(/\\[sign:/gi) || []).length === 2)"
+        check(await pg.evaluate(ONE) >= 0 and await pg.evaluate(TWO) >= 0, 'the sample has a one-sign row and a two-sign row')
+        for w, h, label in LAYOUTS:
+            await pg.set_viewport_size({'width': w, 'height': h})
+            for kind, pick, n in [('one sign', ONE, 1), ('two signs', TWO, 2)]:
+                await pg.evaluate(GO, pick)
+                await until("document.querySelectorAll('.ac-instr img.sgimg[src]').length > 0", f'sample {label} {kind}: the card images load')
+                g = await pg.evaluate(GEOM)
+                check((g['n'], g['inline'], g['after'], g['ph']) == (n, n, 0, 0), f'sample {label} {kind}: {n} inline images, none after the text, no placeholder (got {(g["n"], g["inline"], g["after"], g["ph"])})')
+                check(g['loaded'] and g['inside'] and g['maxh'] <= 76.5 and g['maxw'] <= g['card'] + 0.5, f'sample {label} {kind}: images decode, stay inside the instruction, and fit the cap ({g["maxh"]:.0f} px high)')
+            # Complete, Undo, TA and the speedometer stay in view on every sample row that has signs. A row whose controls are out of view
+            # with its images hidden is skipped: that overflow comes from a long instruction, it is on main (rows with no images), and it is tracked in #5.
+            checked = skipped = 0
+            for k in await pg.evaluate("R().rows.map((x, i) => x.signs.length ? i : -1).filter(i => i >= 0)"):
+                await pg.evaluate(GO, k)
+                await until("document.querySelectorAll('.ac-instr img.sgimg[src]').length > 0", f'sample {label} row {k + 1}: the card images load')
+                if await pg.evaluate(OVER_BARE):
+                    skipped += 1; print(f'info: sample {label} row {k + 1}: controls out of view with its images hidden (#5), not checked')
+                    continue
+                checked += 1
+                vis = await pg.evaluate(VIS)
+                check(not vis, f'sample {label} row {k + 1}: Complete, Undo, TA and the speedometer stay fully visible with the sign images ({vis})')
+            check(checked >= 3, f'sample {label}: the visibility check ran on {checked} rows with signs ({skipped} skipped for #5)')
+        await pg.set_viewport_size({'width': 390, 'height': 844})
         await b.close()
 
 run(main)

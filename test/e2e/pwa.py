@@ -2,7 +2,7 @@
 Run from the repo root after a build:
   Windows:    .venv/Scripts/python build.py && .venv/Scripts/python test/e2e/pwa.py
   Linux/WSL:  .venv/bin/python build.py && .venv/bin/python test/e2e/pwa.py"""
-from _common import ROOT, OUT_DIR, launch_browser, check, capture_errors, run
+from _common import ROOT, OUT_DIR, launch_browser, check, capture_errors, run, new_sample
 import asyncio, json, socket, subprocess, sys, time
 from playwright.async_api import async_playwright
 
@@ -65,7 +65,7 @@ async def main():
             await pg.evaluate("Promise.all(['route-table-old', 'rally-monte-style-old', 'unrelated-cache'].map(n => caches.open(n)))")
             # DESIGN § Hosting and install: sw.js caches the app's own files, so the installed app opens and reloads offline.
             check(await pg.evaluate('!!navigator.serviceWorker.controller'), 'the service worker controls the page')
-            await pg.click('#btnNewSample')
+            await new_sample(pg)
             # DESIGN § Tabs and settings (Rallies): the Delete rally text is as in DESIGN.
             name = await pg.evaluate("R().name || 'Untitled rally'")
             await pg.click('#tabs button[data-v=rallies]'); await pg.click(f'[data-rdel="{await pg.evaluate("R().id")}"]')
@@ -76,6 +76,12 @@ async def main():
             await ctx.set_offline(True)
             await pg.reload(); await pg.wait_for_selector('#tabs')
             check(await pg.evaluate('Object.keys(store.rallies).length') == n_rallies and n_rallies > 0, f'offline reload keeps the saved rally ({n_rallies})')
+            # DESIGN § Scope, New from sample: the sample is inside the page, so it loads offline (here as a second copy, Keep both).
+            cur = await pg.evaluate('store.cur')
+            await new_sample(pg, 'both')
+            off = await pg.evaluate("[R().name, R().rows.length, R().rows.filter(x => x.signs.length).length > 0]")
+            check(off == ['Sample Rally (2)', 43, True] and await pg.evaluate('Object.keys(store.rallies).length') == n_rallies + 1, f'New from sample works offline, with its sign images ({off})')
+            await pg.evaluate("(c) => { delete store.rallies[R().id]; store.cur = c; save(); }", cur)
             await ctx.set_offline(False)
             # reader settings and API reading
             await pg.click('#tabs button[data-v=route]')

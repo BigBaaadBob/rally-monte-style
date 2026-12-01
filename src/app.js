@@ -246,12 +246,8 @@ function deleteRally(id) {
   });
 }
 $('btnNew').onclick = () => { const r = blankRally(); store.rallies[r.id] = r; store.cur = r.id; save(r); show('setup'); };
-$('btnNewSample').onclick = () => {
-  const r = blankRally();
-  Object.assign(r, JSON.parse(JSON.stringify(SAMPLE.rally)));
-  r.rows = Core.mergeRows([], SAMPLE.rows).rows;
-  store.rallies[r.id] = r; store.cur = r.id; save(r); show('setup');
-};
+// New from sample: the bundled rally file (sample/, packed by the build) goes through the same path as Load.
+$('btnNewSample').onclick = () => loadRallyBytes(Uint8Array.from(atob(SAMPLE_B64), c => c.charCodeAt(0)));
 
 // ---------------------------------------------------------------- rally files (DESIGN § Storage; format: docs/RALLY-FILE.md)
 const rallyFileName = r => fileBase(r) + '.rally';
@@ -284,11 +280,19 @@ async function signBlob(im) {
     return out;
   } finally { bmp.close(); }
 }
+// Load and New from sample both come through here: the storage check, the size check, decoding, and the same-rally dialog.
 async function loadRallyFile(f) {
   if (!lsOK) { confirmBox('Rally file not loaded', esc(STORAGE_MSG), 'OK', null, ''); return; }
   if (f.size > RallyFile.MAX_BYTES) { rejectBox('That file is over 50 MB, so it was not read.'); return; }
+  let bytes;
+  try { bytes = new Uint8Array(await f.arrayBuffer()); } catch (e) { rejectBox('That file could not be read.'); return; }
+  return loadRallyBytes(bytes);
+}
+async function loadRallyBytes(bytes) {
+  if (!lsOK) { confirmBox('Rally file not loaded', esc(STORAGE_MSG), 'OK', null, ''); return; }
+  if (bytes.length > RallyFile.MAX_BYTES) { rejectBox('That file is over 50 MB, so it was not read.'); return; }
   let d;
-  try { d = await RallyFile.decode(new Uint8Array(await f.arrayBuffer())); }
+  try { d = await RallyFile.decode(bytes); }
   catch (e) { rejectBox(e instanceof RallyFile.RallyFileError ? e.message : 'That file could not be read.'); return; }
   const same = d.rally.id && store.rallies[d.rally.id];
   if (!same) return finishLoad(d, 'new');

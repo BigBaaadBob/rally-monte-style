@@ -3,7 +3,7 @@ Run from the repo root after a build:
   Windows:    .venv/Scripts/python build.py && .venv/Scripts/python test/e2e/e2e6.py
   Linux/WSL:  .venv/bin/python build.py && .venv/bin/python test/e2e/e2e6.py
 Exits 1 if any check fails or an unexpected page error is captured."""
-from _common import APP_URL, OUT_DIR, LAYOUTS, WIDE_PORTRAIT, wide_run_layout, launch_browser, check, capture_errors, run
+from _common import APP_URL, OUT_DIR, LAYOUTS, WIDE_PORTRAIT, wide_run_layout, launch_browser, check, capture_errors, run, new_sample
 from playwright.async_api import async_playwright
 
 START_SPEEDO = 35          # DESIGN "Computation": a new rally starts at 35 mph
@@ -80,7 +80,7 @@ async def main():
         ctx = await b.new_context(viewport={'width':390,'height':844}, device_scale_factor=2, has_touch=True, is_mobile=True)
         pg = await ctx.new_page(); capture_errors(pg)
         await pg.goto(APP_URL); await pg.evaluate('localStorage.clear()'); await pg.reload()
-        await pg.click('#btnNewSample')
+        await new_sample(pg)
         await pg.click('#tabs button[data-v=route]')
         async with pg.expect_file_chooser(timeout=3000) as fc:
             await pg.tap('.filebtn.primary')
@@ -144,7 +144,7 @@ async def main():
         await pg.reload(); await pg.click('#tabs button[data-v=run]'); await pg.wait_for_timeout(300)
         check(await pg.evaluate('Core.activeIndex(R())') < 0, 'rally A has no active RI')
         check(await sc() == 0, 'first visit to a rally with no active RI starts at the top')
-        await pg.click('#tabs button[data-v=rallies]'); await pg.click('#btnNewSample')
+        await pg.click('#tabs button[data-v=rallies]'); await new_sample(pg)
         idB = await pg.evaluate('R().id'); check(idB != idA, 'a second rally was created from the sample')
         await pg.click('#tabs button[data-v=run]'); await pg.wait_for_timeout(300)
         # complete rows through the first restart (by property), so the active RI is not the first row
@@ -172,7 +172,7 @@ async def main():
         check(await sc() == offA, f'rally A restores its offset on return ({offA}); got {await sc()}')
 
         # #39: wording. A no-OM row with no CZT that is active says "no OM, so no VM or estimate"; Clear run data lists what it clears.
-        await pg.click('#tabs button[data-v=rallies]'); await pg.click('#btnNewSample')
+        await pg.click('#tabs button[data-v=rallies]'); await new_sample(pg)
         k = await pg.evaluate("""(() => { const r = R(), C = Core.compute(r);
           const i = r.rows.findIndex((x, j) => j > 0 && x.om != null && x.czt == null && !x.restart);
           if (i >= 0) { r.rows[i].om = null; save(r); } return i; })()""")
@@ -202,7 +202,7 @@ async def main():
             ctx2 = await b.new_context(viewport={'width': w, 'height': h}, device_scale_factor=2, has_touch=True, is_mobile=True)
             q = await ctx2.new_page(); capture_errors(q, label=tag)
             await q.goto(APP_URL); await q.evaluate('localStorage.clear()'); await q.reload()
-            await q.click('#btnNewSample'); await q.click('#tabs button[data-v=run]'); await q.wait_for_timeout(300)
+            await new_sample(q); await q.click('#tabs button[data-v=run]'); await q.wait_for_timeout(300)
             # DESIGN § Run controls (Run layout): landscape at 640 px or wider -> two columns and the CP column; otherwise one and none.
             want_cols = 2 if wide_run_layout(w, h) else 1
             cols = await q.evaluate("getComputedStyle(document.getElementById('v-run')).gridTemplateColumns.split(' ').filter(x => x !== 'none').length || 1")

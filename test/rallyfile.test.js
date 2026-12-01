@@ -3,7 +3,7 @@
 'use strict';
 const assert = require('assert');
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
-const Core = require('../src/core.js'), RF = require('../src/rallyfile.js'), SAMPLE = require('../src/sample.js');
+const Core = require('../src/core.js'), RF = require('../src/rallyfile.js'), { loadSample } = require('./sample_load.js');
 
 const enc = s => new TextEncoder().encode(s);
 const JPG = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4, 5]);
@@ -33,6 +33,7 @@ const rejects = async (bytes, re, msg) => { try { await RF.decode(bytes); } catc
 const round3 = v => Array.isArray(v) ? v.map(round3) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, round3(x)])) : typeof v === 'number' ? Math.round(v * 1000) / 1000 : v;
 
 (async () => {
+  const D = await loadSample(), SAMPLE = { rally: D.rally, rows: D.rows.map(({ signs, ...x }) => x) };   // this file's round trips bring their own images
   // ---- zip ----
   assert.strictEqual(RF.crc32(enc('123456789')), 0xCBF43926, 'CRC-32 check value');
   { const z = RF.zipWrite([{ name: 'a.txt', data: enc('hello') }, { name: 'dir/b.bin', data: new Uint8Array([1, 2, 3]) }]);

@@ -19,8 +19,18 @@ def version():
 
 VERSION = version()
 html = (d / 'src/app.html').read_text(encoding='utf-8')
-for tag, f in (('/*CORE*/', 'src/core.js'), ('/*VISION*/', 'src/vision.js'), ('/*RALLYFILE*/', 'src/rallyfile.js'), ('/*SAMPLE*/', 'src/sample.js'), ('/*APP*/', 'src/app.js')):
-    code = (d / f).read_text(encoding='utf-8')
+def sample_file():
+    """The Sample Rally as a rally file: sample/ zipped by tools/pack_sample.js (which uses src/rallyfile.js's own writer),
+    inlined as base64 so New from sample works offline. Needs Node."""
+    try: r = subprocess.run(['node', 'tools/pack_sample.js'], cwd=d, capture_output=True, text=True)
+    except OSError as e: raise SystemExit(f'build needs Node to pack sample/ (tools/pack_sample.js): {e}')
+    if r.returncode: raise SystemExit('tools/pack_sample.js failed:\n' + r.stderr)
+    b64 = r.stdout.strip()
+    assert len(b64) * 3 // 4 < 50 * 1024 * 1024, 'the sample rally file is over the 50 MB limit'
+    return f"const SAMPLE_B64 = '{b64}';\n"
+
+for tag, f in (('/*CORE*/', 'src/core.js'), ('/*VISION*/', 'src/vision.js'), ('/*RALLYFILE*/', 'src/rallyfile.js'), ('/*SAMPLE*/', None), ('/*APP*/', 'src/app.js')):
+    code = sample_file() if f is None else (d / f).read_text(encoding='utf-8')
     assert '</script' not in code.lower(), f
     html = html.replace(tag, code, 1)
 html = html.replace('__APP_VERSION__', VERSION)

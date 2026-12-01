@@ -26,6 +26,8 @@ if not shutil.which('node'):
 run('node', 'test/core.test.js')
 run('node', 'test/vision.test.js')
 run('node', 'test/rallyfile.test.js')
+run('node', 'test/sample.test.js')
+run(sys.executable, 'test/check_signs.py')    # draw_signs.py reproduces the committed sample PNGs (decoded pixels; CI has no Pillow)
 for t in sorted(pathlib.Path('test/e2e').glob('*.py')):
     if t.name.startswith('_'): continue
     print(f'== {t.as_posix()}', flush=True)
