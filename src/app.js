@@ -51,22 +51,27 @@ function renderStorage() { $('storage').textContent = lsOK ? 'Saved on device' :
 // ---------------------------------------------------------------- page copies (DESIGN § Reading pages → Page images)
 // The image sent to the reader is kept in IndexedDB while a row's band refers to it. pageIndex (id -> bytes)
 // mirrors what is stored, so flags and the Data line stay synchronous; pagesReady is true once it has loaded.
-const IDB_NAME = 'rallyMonteStyle.pages', IDB_STORE = 'pages';
+const IDB_NAME = 'rallyMonteStyle.pages', IDB_STORE = 'pages', LOG_STORE = 'readlog';   // v2 adds the read log store (DESIGN § Storage)
 const pageIndex = new Map(), pendingPages = new Set(), cropCache = new Map();
-let pagesReady = false, persistAsked = false, idbP = null;
+let pagesReady = false, logsOK = true, persistAsked = false, idbP = null;
 function idb() {
   if (!idbP) idbP = new Promise((res, rej) => {
-    try { const q = indexedDB.open(IDB_NAME, 1); q.onupgradeneeded = () => q.result.createObjectStore(IDB_STORE); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }
+    try { const q = indexedDB.open(IDB_NAME, 2); q.onupgradeneeded = () => { const db = q.result; for (const n of [IDB_STORE, LOG_STORE]) if (!db.objectStoreNames.contains(n)) db.createObjectStore(n); }; q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }
     catch (e) { rej(e); }
   });
   return idbP;
 }
-const idbReq = (mode, fn) => idb().then(db => new Promise((res, rej) => {
-  const tx = db.transaction(IDB_STORE, mode), q = fn(tx.objectStore(IDB_STORE));
+const idbReq = (mode, fn, store) => idb().then(db => new Promise((res, rej) => {
+  const tx = db.transaction(store || IDB_STORE, mode), q = fn(tx.objectStore(store || IDB_STORE));
   tx.oncomplete = () => res(q && q.result); tx.onerror = tx.onabort = () => rej(tx.error);
 }));
 const pageGet = id => idbReq('readonly', s => s.get(id));
 const pageDel = id => idbReq('readwrite', s => s.delete(id));
+// The read log (docs/SUPPORT-FILE.md): per rally, one entry per Read or Re-read action, the last SupportFile.MAX_LOG kept. It is held in memory too, so the
+// page copies it refers to count as used by gcPages. logHeld: copies of a read in progress, pinned until its entry is stored.
+const readLogs = new Map(), logHeld = new Set();
+const logPut = rid => idbReq('readwrite', s => s.put(readLogs.get(rid), rid), LOG_STORE);
+const logDel = rid => { readLogs.delete(rid); return idbReq('readwrite', s => s.delete(rid), LOG_STORE).catch(() => {}); };
 async function pagePut(id, blob) {
   await idbReq('readwrite', s => s.put(blob, id));
   pageIndex.set(id, blob.size);
@@ -75,6 +80,13 @@ async function pagePut(id, blob) {
 async function loadPageIndex() {
   try {
     const db = await idb();
+    try {
+      await new Promise((res, rej) => {                                     // the read logs first: the sweep below counts what they refer to
+        const q = db.transaction(LOG_STORE, 'readonly').objectStore(LOG_STORE).openCursor();
+        q.onsuccess = () => { const c = q.result; if (c) { if (Array.isArray(c.value)) readLogs.set(c.key, c.value); c.continue(); } else res(); };
+        q.onerror = () => rej(q.error);
+      });
+    } catch (e) { logsOK = false; }                                         // the log is unknown, so the sweep must not free what it may refer to
     await new Promise((res, rej) => {
       const q = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).openCursor();
       q.onsuccess = () => { const c = q.result; if (c) { pageIndex.set(c.key, c.value.size); c.continue(); } else res(); };
@@ -82,16 +94,17 @@ async function loadPageIndex() {
     });
   } catch (e) {}
   pagesReady = true;
-  if (lsOK) gcPages();
+  if (lsOK) { for (const rid of [...readLogs.keys()]) if (!store.rallies[rid]) logDel(rid); gcPages(); }     // a log whose rally is gone is dropped
   const r = R(); if (r && r.rows.some(x => x.band || (x.signs && x.signs.length))) renderView();
 }
 // Frees every page copy that no row refers to (and that is not waiting for a read to merge).
 async function gcPages() {
-  if (!pagesReady || !lsOK) return;
+  if (!pagesReady || !lsOK || !logsOK) return;
   const used = new Set();
   for (const r of Object.values(store.rallies)) Core.pagesUsed(r.rows).forEach(p => used.add(p));
+  for (const [rid, list] of readLogs) if (store.rallies[rid]) SupportFile.logPages(list).forEach(p => used.add(p));   // a copy a read log refers to is in use
   for (const id of [...pageIndex.keys()]) {
-    if (used.has(id) || pendingPages.has(id)) continue;
+    if (used.has(id) || pendingPages.has(id) || logHeld.has(id)) continue;
     pageIndex.delete(id);
     for (const [k, c] of [...cropCache]) if (k.startsWith(id + '|')) { URL.revokeObjectURL(c.url); cropCache.delete(k); }
     if (sgURL.has(id)) { URL.revokeObjectURL(sgURL.get(id)); sgURL.delete(id); }
@@ -242,7 +255,7 @@ function renderRallies() {
 function deleteRally(id) {
   const r = store.rallies[id]; if (!r) return;
   confirmBox('Delete rally', `Delete “${esc(r.name || 'Untitled rally')}” and all its data from this device? This cannot be undone. Save it to a file first if you want to keep it.`, 'Delete', () => {
-    delete store.rallies[id]; delete runPos[id]; dropPages(id); delete newByRally[id]; if (store.cur === id) store.cur = null; save(); gcPages(); show('rallies');
+    delete store.rallies[id]; delete runPos[id]; dropPages(id); delete newByRally[id]; if (store.cur === id) store.cur = null; save(); logDel(id).then(gcPages); show('rallies');
   });
 }
 $('btnNew').onclick = () => { const r = blankRally(); store.rallies[r.id] = r; store.cur = r.id; save(r); show('setup'); };
@@ -258,12 +271,33 @@ async function saveRally(id) {
   for (const sid of new Set(r.rows.flatMap(x => x.signs || []))) {
     try { const blob = await pageGet(sid); if (blob) images.set(sid, { bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type === 'image/png' ? 'image/png' : 'image/jpeg' }); } catch (e) {}
   }
-  const bytes = RallyFile.encode(r, images, new Date().toISOString()), name = rallyFileName(r);
+  return shareOrDownload(RallyFile.encode(r, images, new Date().toISOString()), rallyFileName(r));
+}
+// The share sheet where the device can share the file, else a download. Cancelling the share sheet saves nothing. note: added to the "Saved" message.
+async function shareOrDownload(bytes, name, note) {
   try {
     const file = new File([bytes], name, { type: 'application/octet-stream' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); if (note) toast(note); return; }
   } catch (e) { if (e && e.name === 'AbortError') return; }      // any other share failure falls back to the download
-  offerFile(name, bytes, 'application/octet-stream'); toast('Saved ' + name);
+  offerFile(name, bytes, 'application/octet-stream'); toast('Saved ' + name + (note ? '. ' + note : ''));
+}
+// The device's display, for the read log and the support file: screen size and orientation, the viewport, and the pixel ratio.
+function displayInfo() {
+  const sc = window.screen || {};
+  return { screen: { w: sc.width, h: sc.height, orientation: sc.orientation && sc.orientation.type || (sc.width > sc.height ? 'landscape' : 'portrait') },
+    viewport: { w: window.innerWidth, h: window.innerHeight }, dpr: window.devicePixelRatio };
+}
+// Save support file: a rally file plus the diagnostics (docs/SUPPORT-FILE.md). Needs no network.
+const supportFileName = r => fileBase({ date: r.date, name: (r.name || 'rally') + ' support' }) + '.rally';
+async function saveSupport(id) {
+  const r = store.rallies[id]; if (!r) return;
+  const images = new Map(), pageBytes = new Map(), log = readLogs.get(id) || [];
+  const get = async sid => { try { const blob = await pageGet(sid); return blob ? { bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type === 'image/png' ? 'image/png' : 'image/jpeg' } : null; } catch (e) { return null; } };
+  for (const sid of new Set(r.rows.flatMap(x => x.signs || []))) { const im = await get(sid); if (im) images.set(sid, im); }
+  for (const pid of new Set([...Core.pagesUsed(r.rows).filter(x => !x.startsWith('sg')), ...SupportFile.logPages(log)])) { const im = await get(pid); if (im) pageBytes.set(pid, im.bytes); }
+  const out = SupportFile.build({ rally: r, images, savedAt: new Date().toISOString(), build: APP_VERSION, userAgent: navigator.userAgent, ...displayInfo(),
+    settings: { model: store.prefs.model, fmt: store.prefs.fmt, theme: store.prefs.theme }, log, pageBytes });
+  return shareOrDownload(out.bytes, supportFileName(r), out.over ? 'It is over 50 MB, so it cannot be loaded.' : '');
 }
 const rejectBox = msg => confirmBox('Rally file not loaded', esc(msg), 'OK', null, '');
 // A sign image as stored: kept as it is when it is at most 800 px on the long side, else scaled to 800 px and stored as JPEG 0.85.
@@ -614,8 +648,10 @@ async function signCrops(bmp, Mfull, copy, boxes) {
 }
 const blobToB64 = b => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(b); });
 
+// An error that names its cause for the read log (docs/SUPPORT-FILE.md): 'no-key', 'network', 'key-rejected', 'refused', 'api', or 'cut-off'.
+const readErr = (msg, cause, status) => Object.assign(new Error(msg), { kind: cause, status: status || null });
 async function ocrOne(blob, model) {
-  const key = getApiKey(); if (!key) throw new Error('No photo reader available');
+  const key = getApiKey(); if (!key) throw readErr('No photo reader available', 'no-key');
   let resp;
   try { resp = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -623,10 +659,11 @@ async function ocrOne(blob, model) {
     body: JSON.stringify({ model, max_tokens: model === OPUS ? 16000 : 8000, messages: [{ role: 'user', content: [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: await blobToB64(blob) } },
       { type: 'text', text: OCR_PROMPT }] }] }),
-  }); } catch (e) { throw new Error('Could not reach the Anthropic API (' + (e.message || 'network error') + '). Check the internet connection.'); }
-  if (!resp.ok) throw new Error(resp.status === 401 ? 'The API key was rejected (401). Check it on the Route tab.' : resp.status === 402 || resp.status === 403 ? 'The API refused the request (' + resp.status + '). Check the account has credit and the key is allowed to use ' + model + '.' : 'API ' + resp.status + ': ' + (await resp.text()).slice(0, 160));
+  }); } catch (e) { throw readErr('Could not reach the Anthropic API (' + (e.message || 'network error') + '). Check the internet connection.', 'network'); }
+  if (!resp.ok) throw readErr(resp.status === 401 ? 'The API key was rejected (401). Check it on the Route tab.' : resp.status === 402 || resp.status === 403 ? 'The API refused the request (' + resp.status + '). Check the account has credit and the key is allowed to use ' + model + '.' : 'API ' + resp.status + ': ' + (await resp.text()).slice(0, 160),
+    resp.status === 401 ? 'key-rejected' : resp.status === 402 || resp.status === 403 ? 'refused' : 'api', resp.status);
   const j = await resp.json();
-  if (j.stop_reason === 'max_tokens') throw new Error('The reply was cut off (page too long). Select Opus 5.5 and tap Re-read, or split the photo.');
+  if (j.stop_reason === 'max_tokens') throw readErr('The reply was cut off (page too long). Select Opus 5.5 and tap Re-read, or split the photo.', 'cut-off', resp.status);
   const text = (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
   return { rows: Core.parseOCR(text), rotation: Core.parseRotation(text) };
 }
@@ -642,18 +679,22 @@ async function readPages(only, model) {
   const gone = () => !store.rallies[rid] || (loadGen.get(rid) || 0) !== gen;   // deleted, or replaced from a rally file, while reading
   const targets = list.map((p, i) => [p, i]).filter(([p, i]) => only ? only.includes(i) : p.state !== 'ok');
   const redraw = () => { if (store.cur === rid && store.rallies[rid]) renderRoute(); };
+  const held = [];     // held: this action's page copies, pinned (logHeld) until its entry is stored
+  const entry = { at: new Date().toISOString(), build: APP_VERSION, model, ...displayInfo(), pages: [] };   // one read log entry for the whole action
   for (const [p, i] of targets) {
     if (gone()) break;                    // rally deleted or replaced while reading: discard
     const prev = { state: p.state, msg: p.msg };
     p.state = 'busy'; p.msg = `Reading (${modelName(model)})…`; redraw();
-    const pend = [];                      // stored images (page copy, sign images) waiting for this read to merge
+    const pend = [], pl = { page: i + 1 }; entry.pages.push(pl);      // stored images (page copy, sign images) waiting for this read to merge; pl: this page's log record
     try {
       const pg = await loadPage(p.file);
       let rows;
       try {
         const t = Vision.needsTurn(pg.img), sent = Vision.rotateImg(pg.img, t);          // rule 1: a page shot sideways is turned before it is sent
-        const reply = await ocrOne(await jpegOf(sent), model);
-        rows = reply.rows;
+        const sentBlob = await jpegOf(sent);
+        pl.decode = { path: 'createImageBitmap from-image, canvas downscale', scale: pg.s, turns: t, w: pg.img.w, h: pg.img.h }; pl.sent = { w: sent.w, h: sent.h, bytes: sentBlob.size };
+        const reply = await ocrOne(sentBlob, model);
+        rows = reply.rows; pl.rotation = reply.rotation; pl.reply = reply.rows;
         if (gone()) { p.state = prev.state; p.msg = prev.msg; break; }
         p.model = model;
         if (rows.length) {                            // page copy, bands, and sign images; a failure never fails the read
@@ -661,7 +702,8 @@ async function readPages(only, model) {
           let res = null;
           try { res = Vision.analyzePage(sent, rows.map(x => ({ row: x.row, y: x.y, tags: (String(x.instr || '').match(/\[sign:/gi) || []).length })), { rotation: reply.rotation }); } catch (e) {}
           let saved = false;
-          if (res) try { await pagePut(pid, await jpegOf(res.image)); saved = true; } catch (e) {}
+          if (res) { pl.analysis = res.trace; pl.copy = { id: pid, w: res.image.w, h: res.image.h }; logHeld.add(pid); held.push(pid); }
+          if (res) try { await pagePut(pid, await jpegOf(res.image)); saved = true; } catch (e) { pl.copy = null; }
           if (!saved) msgs.push('Page images could not be saved on this device; rows from this page have no image.');
           else {
             // original pixels -> copy pixels: scale to the sent size, the pre-pass turn, the reader's turn, then the table correction
@@ -678,6 +720,7 @@ async function readPages(only, model) {
                 x = { ...x, band: { page: pid, ...rr.band }, signs: ids };
               } else x = { ...x, imgCheck: pid };                   // read from this page but no band: flagged, and inside the page flag's range
               next.push(x);
+              (pl.rows = pl.rows || []).push({ row: rows[k].row, ri: rows[k].ri, src: rr.band ? rr.band.src : null, reason: res.trace.reasons[k], band: !!rr.band, boxes: rr.boxes });
             }
             rows = next;
           }
@@ -690,10 +733,17 @@ async function readPages(only, model) {
     } catch (e) {
       p.state = 'bad'; p.msg = 'Failed';
       msgs.push(`Page ${i + 1}: ${e && e.message || 'failed'}`);
+      pl.error = { cause: e && e.kind || 'other', status: e && e.status || null, message: e && e.message || 'failed' };
     }
     pend.forEach(id => pendingPages.delete(id)); gcPages();
     redraw();
   }
+  if (entry.pages.length && !gone()) {          // the action's log entry; a deleted or replaced rally's read is discarded, like its rows
+    const prev = readLogs.get(rid);
+    try { readLogs.set(rid, SupportFile.appendLog(prev, SupportFile.makeEntry(entry)).list); await logPut(rid); }
+    catch (e) { if (prev) readLogs.set(rid, prev); else readLogs.delete(rid); }
+  }
+  held.forEach(id => logHeld.delete(id)); gcPages();                   // the stored entry now pins its copies; the oldest entry's copies are freed
   readingBy.delete(rid); redraw();
   const owner = store.rallies[rid];
   if (owner && msgs.length) confirmBox('Pages read', (store.cur === rid ? '' : `“${esc(owner.name || 'Untitled rally')}”:<br>`) + msgs.map(esc).join('<br>') + '<br><br>Rows are merged by RI and sorted. Highlighted rows need checking.', 'OK', null, '');
@@ -938,9 +988,9 @@ function renderData() {
     <div class="small muted" style="margin-top:4px">Storage: ${lsOK ? 'saved on this device' : 'NOT saved on this device'}.</div>
   </div>
   <div class="card"><h3>Export</h3>
-    <div class="row"><button id="xCSV">Download CSV</button><button id="xJSON">Download JSON</button>
+    <div class="row"><button id="xCSV">Download CSV</button><button id="xSupport">Save support file</button>
       <button id="cCSV">Copy CSV</button></div>
-    <div class="small muted" style="margin-top:6px">CSV holds the augmented Route Instructions (OM, VM, CZT, TA, TT, estimates, completion times). JSON is the rally record as stored on this device, for support; it cannot be loaded back. To keep a rally or move it to another device, use Save on the Rallies tab.</div>
+    <div class="small muted" style="margin-top:6px">CSV holds the augmented Route Instructions (OM, VM, CZT, TA, TT, estimates, completion times). The support file is a rally file that also holds the page copies and a log of recent reads, for diagnosing a bad read; Load opens only its rally. To keep a rally or move it to another device, use Save on the Rallies tab.</div>
   </div>
   <div class="card"><h3>App</h3>
     <div class="small muted">${isInstalled() ? 'Installed: this app opens and runs with no internet.' : 'Install this app to your home screen (see the Rallies tab) so it opens with no internet.'}</div>
@@ -950,9 +1000,9 @@ function renderData() {
   <div class="card"><h3>Reset</h3>
     <div class="row"><button id="bResetRun" ${done || tas.length ? '' : 'disabled'}>Clear run data</button></div>
   </div>`;
-  const csv = () => Core.toCSV(r, store.prefs.fmt), json = () => JSON.stringify({ app: 'rally-monte-style', version: 1, rally: r }, null, 1);
+  const csv = () => Core.toCSV(r, store.prefs.fmt);
   $('xCSV').onclick = () => offerFile(fileBase(r) + '.csv', csv(), 'text/csv');
-  $('xJSON').onclick = () => offerFile(fileBase(r) + '.json', json(), 'application/json');
+  $('xSupport').onclick = () => saveSupport(r.id);
   $('cCSV').onclick = () => copyText(csv(), 'CSV');
   if ($('bKeyDel')) $('bKeyDel').onclick = () => confirmBox('Remove API key', 'Remove the saved Anthropic API key from this device?', 'Remove', () => { try { localStorage.removeItem(LS_KEY_API); } catch (e) {} renderData(); });
   $('bResetRun').onclick = () => confirmBox('Clear run data', `Clear the run data for “${esc(r.name || 'this rally')}”? The Route Instructions stay. This cannot be undone.`, 'Clear', () => {

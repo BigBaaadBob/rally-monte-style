@@ -363,4 +363,48 @@ for (const [name, o] of Object.entries(variants)) {
       const tl = ph.to(60, 220), bl = ph.to(60, 1578); near(G.quad[0][1] - tl[1], 0, 6, 'box above, ' + name + ': the frame starts at the headings'); near(G.quad[3][1] - bl[1], 0, 6, 'box above, ' + name + ': and ends at the last row');
       checkBands(pg, res, 'box above, ' + name); } } }
 
+// ---- the reading's trace (docs/SUPPORT-FILE.md): what the page's reading saw; it never changes a band ----
+{ const ph = photograph(page, { slant: 2, key: 0.08 }), base = readerRows(page, ph, i => TAG_ROWS.includes(i) ? 1 : 0), N = page.truth.rows.length;
+  const res = analyze(ph.img, base, {}), tr = res.trace;
+  ok(tr && tr.pass1 && tr.pass2 && tr.pass2 !== 'not run' && tr.corrected === true, 'trace: both passes ran and the correction ran');
+  for (const [name, pass] of [['pass 1', tr.pass1], ['pass 2', tr.pass2]]) {
+    ok(pass.grid.cols === page.T.vx.length, `trace ${name}: the column rule count is the drawn columns (${pass.grid.cols})`);
+    ok(pass.grid.rows === N + 2, `trace ${name}: the row rule count is rows + 2 (${pass.grid.rows})`);
+    ok(pass.raw.cols >= pass.grid.cols && pass.raw.rows >= pass.grid.rows, `trace ${name}: raw counts are at least the kept counts`);
+    ok(Array.isArray(pass.rejEdge.H) && Array.isArray(pass.rejEdge.V) && Array.isArray(pass.rejStreak), `trace ${name}: the rejected rules are listed`);
+    ok(pass.ok === true && pass.diag && Array.isArray(pass.diag.reruns) && pass.diag.votes && Array.isArray(pass.diag.notSnapped) && pass.diag.margins, `trace ${name}: gridOf's votes, notSnapped, reruns, and margins`);
+    ok(Array.isArray(pass.hout), `trace ${name}: Hout is listed`);
+    ok(pass.grid.out === pass.hout.length, `trace ${name}: Hout count and list agree`);
+  }
+  ok(tr.useRules === true && tr.head === 0 && tr.headFound === 0 && tr.pageCheck === false && tr.sound === true, 'trace: headings band, no page flag, a sound page');
+  ok(tr.instruction && tr.instruction.left < tr.instruction.right && tr.instruction.right <= 1, 'trace: the Instruction cell');
+  ok(tr.disagree.length === 0, 'trace: no y disagrees on a clean page');
+  ok(tr.reasons.length === base.length && tr.reasons.every(r => r === 'row-agrees'), 'trace: every row agrees (row and y)');
+  ok(JSON.stringify(tr) === JSON.stringify(JSON.parse(JSON.stringify(tr))), 'trace: plain JSON');
+  // one row's y a row off on a sound page: the row band is kept, and the trace names it
+  const off = base.map(r => r.row === 5 ? { ...r, y: base[5].y } : r), ro = analyze(ph.img, off, {});
+  ok(ro.rows[4].band.src === 'rules' && ro.trace.reasons[4] === 'row-kept' && ro.trace.sound === true, 'trace: a y a row off on a sound page keeps the row (row-kept)');
+  ok(ro.trace.disagree.length === 1 && ro.trace.disagree[0].row === 5, 'trace: the disagreeing y is listed');
+  // y in the map above the headings: in no row's band
+  const none = base.map(r => r.row === 3 ? { ...r, y: 0.01 } : r), rn = analyze(ph.img, none, {});
+  ok(rn.trace.reasons[2] === 'y-no-band' && rn.rows[2].band.src === 'rules' && rn.rows[2].band.check === true, 'trace: a y in no band (y-no-band)');
+  // y missing: from row alone; the page sideways: from row alone, flagged
+  const miss = base.map(r => r.row === 4 ? { row: r.row, tags: r.tags } : r), rm = analyze(ph.img, miss, {});
+  ok(rm.trace.reasons[3] === 'row-only' && rm.rows[3].band.src === 'row', 'trace: y missing (row-only)');
+  const rs = analyze(turned(ph, 1), base, { rotation: 270 });
+  ok(rs.trace.reasons.every(r => r === 'row-sideways') && rs.rows.every(r => r.band.src === 'row'), 'trace: a sideways page (row-sideways)');
+  // y in a band but row unusable (missing) or naming no band: src rules, flagged only when row names no band (DESIGN § Page images)
+  const nrow = base.map(r => r.row === 4 ? { y: r.y, tags: r.tags } : r), rnr = analyze(ph.img, nrow, {});
+  ok(rnr.trace.reasons[3] === 'y-no-row' && rnr.rows[3].band.src === 'rules' && !rnr.rows[3].band.check, 'trace: y with no usable row (y-no-row): src rules, not flagged');
+  const far = base.map(r => r.row === 4 ? { ...r, row: 99 } : r), rfar = analyze(ph.img, far, {});
+  ok(rfar.trace.reasons[3] === 'row-no-band' && rfar.rows[3].band.src === 'rules' && rfar.rows[3].band.check === true, 'trace: a row naming no band, y in a band (row-no-band): src rules, flagged');
+  // too few rules: fallback, and pass 2 did not run (not 0)
+  const blank = { data: new Uint8ClampedArray(400 * 600 * 4).fill(255), w: 400, h: 600 }, rb = Vision.analyzePage(blank, [{ row: 1, y: 0.3, tags: 0 }], {});
+  ok(rb.trace.pass2 === 'not run' && rb.trace.corrected === false && rb.trace.useRules === false && rb.trace.reasons[0] === 'fallback' && rb.rows[0].band.src === 'fallback', 'trace: too few rules (pass 2 "not run", fallback)');
+  ok(rb.trace.pass1.grid.cols === 0 && rb.trace.pass1.ok === false, 'trace: pass 1 counts are zero and no frame');
+  // the reason and the src agree for every row of every case above
+  for (const r of [res, ro, rn, rm, rs, rb, rnr, rfar]) r.rows.forEach((x, i) => { const w = r.trace.reasons[i];
+    if (!x.band) ok(w === null, 'no band, no reason'); else if (x.band.src === 'y') ok(w === 'y-decides', 'src y'); else if (x.band.src === 'row') ok(w === 'row-only' || w === 'row-sideways', 'src row');
+    else if (x.band.src === 'fallback') ok(w === 'fallback', 'src fallback'); else ok(['row-agrees', 'y-no-band', 'row-kept', 'shared', 'row-no-band', 'y-no-row'].includes(w), 'src rules: ' + w); }); }
+
 console.log(`vision tests: ${checks} checks passed`);

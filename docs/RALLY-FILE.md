@@ -10,7 +10,7 @@ This document is enough to write or read a rally file without the app. DESIGN.md
 - `rally.json` at the root of the archive is required. Everything else is optional.
 - Sign images are separate entries. The app writes them as `signs/0001.jpg`, `signs/0002.jpg`, and so on, but any path works as long as `rally.json` refers to it.
 - Entries may be stored (no compression) or deflate-compressed. The app writes them stored. Any other compression method, ZIP64, encryption, and a zip split over several files are rejected.
-- The order of entries does not matter. Entries that `rally.json` does not refer to are ignored.
+- The order of entries does not matter. Entries that `rally.json` does not refer to are ignored. A support file (`docs/SUPPORT-FILE.md`) is a rally file with extra entries, `support.json` and `pages/…`; it loads as the rally it embeds, and the extra entries are never read.
 - Paths are matched exactly and are case-sensitive. A backslash in an entry name is read as `/`, and a leading `./` or `/` is ignored.
 - Limits: the whole file at most 50 MB (a larger file is refused before it is read), one entry at most 20 MB uncompressed, and all images together at most 100 MB uncompressed.
 - The app saves the file with the type `application/octet-stream`, so that no browser renames it to `.zip`.
@@ -92,7 +92,7 @@ An item whose `ri` matches no row, a second item for a RI that already has one, 
 
 A file is **rejected**, with a message naming the reason, and nothing on the device changes, when:
 
-- it is not a zip archive (a JSON file gets its own message: an earlier version's JSON export, which this version cannot load);
+- it is not a zip archive (a JSON file gets its own message: an earlier version's JSON export, which this version cannot load; the app no longer writes them);
 - it is over 50 MB, uses ZIP64, encryption, a compression method other than stored or deflate, or fails a checksum;
 - `rally.json` is missing, does not parse, or is not an object;
 - `format` is not `"rally-monte-style"`;

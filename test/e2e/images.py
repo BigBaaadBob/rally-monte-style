@@ -467,7 +467,9 @@ async def main():
         check(any(k.startswith('pg') for k in left), 'Delete row keeps the page copy other rows still use')
         await pg.click('#btnClearRI'); await pg.click('#mOk')
         await asyncio.sleep(0.5)
-        check(await sizes() == {}, 'Clear Route Instructions frees the page copies and the sign images')
+        pinned = set(await pg.evaluate("SupportFile.logPages(readLogs.get(R().id) || [])"))      # DESIGN § Storage: a copy a read log entry refers to is not freed
+        left = set((await sizes()).keys())
+        check(left <= pinned and not any(k.startswith('sg') for k in left), 'Clear Route Instructions frees the sign images and every page copy no read log entry refers to')
         check(await data_line() == 'Page images: none', 'the Data line falls to none')
 
         # ---- orientation: upside down (the reader says 180) and a page turned a quarter (the pre-pass turns it, the reader then says 180) ----

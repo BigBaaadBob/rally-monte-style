@@ -44,8 +44,8 @@ async def main():
         await pg.click(f'[data-open="{sample["id"]}"]'); await pg.click('#tabs button[data-v=data]')
         gone = await pg.evaluate("['fImport', 'cJSON', 'bDup', 'bDel'].filter(id => document.getElementById(id))")
         check(gone == [], f'Import JSON, Copy JSON, Duplicate rally, and Delete rally are off the Data tab ({gone})')
-        kept = await pg.evaluate("['xCSV', 'xJSON', 'cCSV', 'bResetRun'].filter(id => !document.getElementById(id))")
-        check(kept == [], 'Download CSV, Download JSON, Copy CSV, and Clear run data stay')
+        kept = await pg.evaluate("['xCSV', 'xSupport', 'cCSV', 'bResetRun'].filter(id => !document.getElementById(id))")
+        check(kept == [], 'Download CSV, Save support file, Copy CSV, and Clear run data stay')
         text = await pg.inner_text('#dataBody')
         check('Duplicate' not in text and 'Import' not in text and 'Copy JSON' not in text, 'the Data tab no longer mentions the removed controls')
 
