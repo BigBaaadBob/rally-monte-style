@@ -35,6 +35,8 @@ jobs:
         run: node test/vision.test.js
       - name: Rally file tests
         run: node test/rallyfile.test.js
+      - name: Support file tests
+        run: node test/supportfile.test.js
       - name: Sample rally tests
         run: node test/sample.test.js
       - uses: actions/configure-pages@v6

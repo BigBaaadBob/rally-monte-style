@@ -135,8 +135,8 @@
 
   // ---------- encode ----------
   // rally: a stored rally. images: Map(image id -> {bytes, type}) for the sign images that exist on this device (an id with no
-  // entry is left out of its row's list). nowISO: the save time. Returns the zip bytes (kind "saved").
-  function encode(rally, images, nowISO) {
+  // entry is left out of its row's list). nowISO: the save time. encode returns the zip bytes (kind "saved"); encodeEntries returns the entries ({name, data}) before zipping, so a support file can add its own.
+  function encodeEntries(rally, images, nowISO) {
     const paths = new Map(), files = [];
     const pathOf = id => {
       if (paths.has(id)) return paths.get(id);
@@ -173,8 +173,9 @@
       const t = { ri: e.ri, ta: Core.fmtTA(e.ta) }; const at = isoOf(e.at); if (at) t.at = at; return t;
     });
     const doc = { format: FORMAT, version: VERSION, kind: 'saved', savedAt: nowISO, rally: r, ris, ta };
-    return zipWrite([{ name: 'rally.json', data: new TextEncoder().encode(JSON.stringify(doc, null, 2) + '\n') }, ...files]);
+    return [{ name: 'rally.json', data: new TextEncoder().encode(JSON.stringify(doc, null, 2) + '\n') }, ...files];
   }
+  function encode(rally, images, nowISO) { return zipWrite(encodeEntries(rally, images, nowISO)); }
 
   // ---------- decode ----------
   const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -313,6 +314,6 @@
     return out.join(' ');
   }
 
-  const RallyFile = { FORMAT, VERSION, MAX_BYTES, RallyFileError, crc32, zipWrite, zipOpen, zipRead, sniffImage, fmtLong, parseLong, fmtOM, encode, decode, noticeText };
+  const RallyFile = { FORMAT, VERSION, MAX_BYTES, RallyFileError, crc32, zipWrite, zipOpen, zipRead, sniffImage, fmtLong, parseLong, fmtOM, encode, encodeEntries, decode, noticeText };
   if (typeof module !== 'undefined' && module.exports) module.exports = RallyFile; else root.RallyFile = RallyFile;
 })(typeof window !== 'undefined' ? window : globalThis);

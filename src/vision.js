@@ -192,10 +192,11 @@
     o = o || {};
     const { w, h } = img, g = toGray(img), bin = binarize(g, w, h), cm = colMajor(bin, w, h);
     const maxT = Math.max(6, Math.round(K.STROKE * Math.max(w, h)));
-    const mk = (strokes, horiz) => strokes.map(fitCurve).filter(c => lineTest(g, w, h, c, horiz));
+    const rejEdge = { H: [], V: [] };                                  // support file: strokes the line test rejects (page edges, background, shadow edges), as position fractions
+    const mk = (strokes, horiz) => strokes.map(fitCurve).filter(c => { const ok = lineTest(g, w, h, c, horiz); if (!ok) rejEdge[horiz ? 'H' : 'V'].push(+(ev(c, c.tc) / (horiz ? h : w)).toFixed(4)); return ok; });
     const H = mk(trace(cm, w, h, (o.hMin || K.H_MIN) * w, maxT, Math.max(6, Math.round(K.GAP * w))), true);
     const V = mk(trace(bin, h, w, (o.vMin || K.V_MIN) * h, maxT, Math.max(6, Math.round(K.GAP * h))), false);
-    return { w, h, g, bin, H, V };
+    return { w, h, g, bin, H, V, rejEdge };
   }
 
   // Rule 1: a page shot sideways has more long vertical rules than horizontal ones. Returns the clockwise quarter turns (0 or 1).
@@ -227,10 +228,11 @@
   // limit takes the outermost row rule that passes the row test; (8) final pitch. Steps 5-6 run at most twice: the second run happens once, when
   // the outer rules changed (from step 2) or, otherwise, always once more with the final pitch (and a fallback limit in place of a provisional one).
   function gridOf(R) {
-    const { w, h } = R, res = { ok: false, V: [], H: [], Hout: [], head: null, xc: w / 2, quad: null, diag: null };
+    const { w, h } = R, res = { ok: false, V: [], H: [], Hout: [], head: null, xc: w / 2, quad: null, diag: null, rejStreak: [] };
     let V = R.V;
     if (V.length < 3) return res;
     const med = median(V.map(v => v.con));
+    res.rejStreak = V.filter(v => !(v.con >= K.CONTRAST * med)).map(v => +(ev(v, v.tc) / w).toFixed(4));   // support file: the columns the contrast test rejects (scanner streaks)
     V = V.filter(v => v.con >= K.CONTRAST * med);                        // rule 5: about as dark as the others (against its own paper)
     const ym0 = median(V.map(v => (v.t0 + v.t1) / 2));
     if (dedupe(V, v => ev(v, ym0), K.MERGE * h, true).length < 3) return res;
@@ -506,9 +508,10 @@
     const shared = yb.map(b => b >= 0 && yb.filter(x => x === b).length >= 2);
     const out = items.map((it, idx) => {
       const o = { band: null, boxes: [], k: -1 };
-      const mk = (top, bottom, src, check, k) => {
+      const mk = (top, bottom, src, check, k, why) => {
         const [l, r] = edge(top, bottom);
         if (!(bottom > top && r > l)) return;
+        o.why = why === undefined ? null : why;
         o.band = { top: top / h, bottom: bottom / h, left: l / w, right: r / w, src };      // unclipped: a fallback band may reach past the window; conv1 clips it to the copy
         if (check || pageCheck || shared[idx]) o.band.check = true;
         if (pageCheck) o.band.pageCheck = true;
@@ -521,11 +524,12 @@
         if (yBand <= head) yBand = -1;                                 // headings and above are not rows
         if (yBand >= 0) {
           const differs = it.okRow && rowBand >= 0 && rowBand !== yBand, k = differs && sound ? rowBand : yBand;   // rule 9: a sound page keeps the row band
-          mk(edges[k], tops[k + 1], differs && !sound ? 'y' : 'rules', it.okRow && rowBand !== yBand, k); return o;
+          const why = differs ? (sound ? 'row-kept' : 'y-decides') : it.okRow && rowBand === yBand ? (shared[idx] ? 'shared' : 'row-agrees') : it.okRow ? 'row-no-band' : 'y-no-row';   // the last two: y fell in a band but row is unusable or names none (DESIGN § Page images)
+          mk(edges[k], tops[k + 1], differs && !sound ? 'y' : 'rules', it.okRow && rowBand !== yBand, k, why); return o;
         }
-        if (rowBand >= 0) { mk(edges[rowBand], tops[rowBand + 1], rowOnly ? 'row' : it.okY ? 'rules' : 'row', rowOnly || it.okY, rowBand); return o; }
+        if (rowBand >= 0) { mk(edges[rowBand], tops[rowBand + 1], rowOnly ? 'row' : it.okY ? 'rules' : 'row', rowOnly || it.okY, rowBand, rowOnly ? 'row-sideways' : it.okY ? 'y-no-band' : 'row-only'); return o; }
       }
-      if (it.okY) { const m = K.FALLBACK * h; mk(it.y * h - m, it.y * h + m, 'fallback', true, -1); }   // may reach past the analysed window; the copy's edge clips it below
+      if (it.okY) { const m = K.FALLBACK * h; mk(it.y * h - m, it.y * h + m, 'fallback', true, -1, 'fallback'); }   // may reach past the analysed window; the copy's edge clips it below
       return o;
     });
     // rules 10-13: sign graphics, only in rows whose instruction has tags and a ruled band
@@ -534,12 +538,28 @@
       const boxes = signBoxes(R, G, specs, head);
       out.forEach((o, i) => { o.boxes = boxes[i]; });
     }
+    // support file (docs/SUPPORT-FILE.md): what this page's reading saw, for diagnosis. Read-only; nothing here feeds a decision.
+    const passOf = (Rp, Gp) => {
+      const q = v => typeof v === 'number' && isFinite(v) ? +v.toFixed(5) : null;
+      return { raw: { cols: Rp.V.length, rows: Rp.H.length }, rejEdge: Rp.rejEdge, rejStreak: Gp.rejStreak,
+        grid: Gp.ok ? { cols: Gp.V.length, rows: Gp.H.length, out: Gp.Hout.length } : { cols: Gp.V.length, rows: Gp.H.length, out: Gp.Hout.length, ok: false },
+        ok: Gp.ok, diag: Gp.diag && JSON.parse(JSON.stringify(Gp.diag, (k, v) => typeof v === 'number' && !isFinite(v) ? null : v)),
+        hout: Gp.Hout.map(c => q(ev(c, Gp.xc) / Rp.h)) };
+    };
+    const traceOf = () => {
+      const n = G.V.length, mid = h / 2, fx0 = v => +(ev(v, mid) / w).toFixed(5);
+      const rowBandOf = it => it.okRow && head + it.row >= 0 && head + it.row <= ys.length - 2 ? head + it.row : -1;
+      const disagree = !useRules ? [] : items.filter(it => it.okRow && it.okY && bandAt(ys.map((v, k) => v + hth[k] / 2), ys.map((v, k) => v - hth[k] / 2), it.y * h) !== rowBandOf(it)).map(it => ({ row: it.row, y: +it.y.toFixed(5) }));
+      return { pass1: passOf(R1, G1), pass2: G === G1 ? 'not run' : passOf(R, G), corrected: !!H, useRules, head: useRules ? head : null, headFound: G.head, pageCheck, sound,
+        instruction: useRules && n >= 3 ? { left: fx0(G.V[n - 3]), right: fx0(G.V[n - 2]) } : null, disagree, reasons: out.map(o => o.why === undefined ? null : o.why) };   // null only for a row with no band
+    };
     // bands and graphics were found in the analysed window; they are reported as fractions of the page copy
     // (clipped to the copy; a band with nothing left inside the copy is none)
     const fx = v => q4(conv ? (v * w * conv.sx + conv.tx) / image.w : v), fy = v => q4(conv ? (v * h * conv.sy + conv.ty) / image.h : v);   // q4 clips to 0-1
     const conv1 = o => ({ band: o.band && (b => b.bottom > b.top && b.right > b.left ? b : null)({ ...o.band, top: fy(o.band.top), bottom: fy(o.band.bottom), left: fx(o.band.left), right: fx(o.band.right) }),
       boxes: o.boxes.map(b => ({ left: fx(b.left), top: fy(b.top), right: fx(b.right), bottom: fy(b.bottom) })) });
-    return { image, H, turns, ok: useRules, pageCheck, rowCount: useRules ? Math.max(0, ys.length - 2 - head) : 0, rows: out.map(conv1) };
+    return { image, H, turns, ok: useRules, pageCheck, rowCount: useRules ? Math.max(0, ys.length - 2 - head) : 0, rows: out.map(conv1),
+      trace: traceOf() };
   }
 
   // ---------- sign graphics (rules 10-13) ----------

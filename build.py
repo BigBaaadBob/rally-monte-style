@@ -29,7 +29,7 @@ def sample_file():
     assert len(b64) * 3 // 4 < 50 * 1024 * 1024, 'the sample rally file is over the 50 MB limit'
     return f"const SAMPLE_B64 = '{b64}';\n"
 
-for tag, f in (('/*CORE*/', 'src/core.js'), ('/*VISION*/', 'src/vision.js'), ('/*RALLYFILE*/', 'src/rallyfile.js'), ('/*SAMPLE*/', None), ('/*APP*/', 'src/app.js')):
+for tag, f in (('/*CORE*/', 'src/core.js'), ('/*VISION*/', 'src/vision.js'), ('/*RALLYFILE*/', 'src/rallyfile.js'), ('/*SUPPORTFILE*/', 'src/supportfile.js'), ('/*SAMPLE*/', None), ('/*APP*/', 'src/app.js')):
     code = sample_file() if f is None else (d / f).read_text(encoding='utf-8')
     assert '</script' not in code.lower(), f
     html = html.replace(tag, code, 1)
