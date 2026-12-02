@@ -1,6 +1,6 @@
 ---
-name: ship
-description: Finish the current issue branch - confirm docs/DESIGN.md changed, run the tests, commit design and code separately, push, and open a pull request that closes the issue. Use only when the user types /ship.
+name: rally-ship
+description: Finish the current issue branch - confirm docs/DESIGN.md changed, run the tests, commit design and code separately, push, and open a pull request that closes the issue. Use only when the user types /rally-ship.
 disable-model-invocation: true
 ---
 

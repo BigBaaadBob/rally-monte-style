@@ -1,6 +1,6 @@
 ---
-name: start-issue
-description: Start work on a GitHub issue - check for a clean working tree, sync main, create a branch, read the issue and its brief, and propose a plan. Use only when the user types /start-issue.
+name: rally-start
+description: Start work on a GitHub issue - check for a clean working tree, sync main, create a branch, read the issue and its brief, and propose a plan. Use only when the user types /rally-start.
 argument-hint: <issue-number>
 disable-model-invocation: true
 ---
