@@ -1,6 +1,6 @@
 ---
-name: finish
-description: Clean up after a merged pull request - return to main, pull, delete the merged branch, and confirm the issue closed. Use only when the user types /finish.
+name: rally-finish
+description: Clean up after a merged pull request - return to main, pull, delete the merged branch, and confirm the issue closed. Use only when the user types /rally-finish.
 disable-model-invocation: true
 ---
 
